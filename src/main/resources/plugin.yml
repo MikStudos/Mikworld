@@ -1,0 +1,15 @@
+name: McelentWorlds
+version: 1.0.0
+main: ru.mikstudios.mcelentworlds.McelentWorlds
+api-version: '1.21'
+author: MikStudios
+description: Worlds, glass teleporters and configurable NPC portals for Mcelent
+commands:
+  mw:
+    description: McelentWorlds main command
+    usage: /mw
+    aliases: [mworlds]
+permissions:
+  mcelentworlds.admin:
+    description: Manage worlds, glass teleporters and NPCs
+    default: op
