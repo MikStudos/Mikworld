@@ -1,7 +1,6 @@
 name: Build McelentWorlds
 on:
   push:
-    branches: [main, master]
   workflow_dispatch:
 permissions:
   contents: read
