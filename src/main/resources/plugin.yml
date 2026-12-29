@@ -1,9 +1,9 @@
 name: McelentWorlds
-version: 1.0.0
+version: 1.1.0
 main: ru.mikstudios.mcelentworlds.McelentWorlds
 api-version: '1.21'
 author: MikStudios
-description: Worlds, glass teleporters and configurable NPC portals for Mcelent
+description: Worlds, glass teleporters and configurable NPC GUI menus for Mcelent
 commands:
   mw:
     description: McelentWorlds main command
