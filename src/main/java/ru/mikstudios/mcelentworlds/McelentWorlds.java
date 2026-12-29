@@ -121,6 +121,32 @@ public final class McelentWorlds extends JavaPlugin implements Listener, Command
         };
     }
 
+    // При входе игрока отправляем в lobby.
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onJoin(PlayerJoinEvent e) {
+        Player player = e.getPlayer();
+        Bukkit.getScheduler().runTask(this, () -> teleport(player, "lobby"));
+    }
+
+    // После смерти точка возрождения игрока — мир spawn.
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onRespawn(PlayerRespawnEvent e) {
+        World world = getOrLoadWorld("spawn");
+        if (world == null) {
+            getLogger().warning("Мир spawn не найден. Игрок возродится в стандартном месте.");
+            return;
+        }
+        e.setRespawnLocation(world.getSpawnLocation().clone().add(0.5, 0, 0.5));
+    }
+
+    private World getOrLoadWorld(String name) {
+        World world = Bukkit.getWorld(name);
+        if (world != null) return world;
+        File folder = new File(Bukkit.getWorldContainer(), name);
+        if (!folder.exists() || !new File(folder, "level.dat").exists()) return null;
+        return Bukkit.createWorld(new WorldCreator(name));
+    }
+
     @EventHandler public void onGlassPlace(BlockPlaceEvent e) {
         ItemMeta meta = e.getItemInHand().getItemMeta();
         if (meta == null) return;
