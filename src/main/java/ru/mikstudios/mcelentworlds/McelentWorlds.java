@@ -21,14 +21,22 @@ import java.io.File;
 import java.util.*;
 
 public final class McelentWorlds extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
-    private NamespacedKey glassKey, npcKey;
+    private NamespacedKey glassKey, npcKey, buttonKey;
     private final Map<String, UUID> npcs = new HashMap<>();
     private final Map<String, Long> cooldown = new HashMap<>();
+    private final Map<UUID, ChatPrompt> chatPrompts = new HashMap<>();
+
+    private static final class ChatPrompt {
+        String step, npcId, buttonId, name, command;
+        Material icon;
+        ChatPrompt(String step, String npcId) { this.step = step; this.npcId = npcId; }
+    }
 
     @Override public void onEnable() {
         saveDefaultConfig();
         glassKey = new NamespacedKey(this, "mw_glass_world");
         npcKey = new NamespacedKey(this, "mw_npc_name");
+        buttonKey = new NamespacedKey(this, "mw_button_id");
         getServer().getPluginManager().registerEvents(this, this);
         Objects.requireNonNull(getCommand("mw")).setExecutor(this);
         Objects.requireNonNull(getCommand("mw")).setTabCompleter(this);
@@ -217,61 +225,257 @@ public final class McelentWorlds extends JavaPlugin implements Listener, Command
     }
 
     private void openNpcMenu(Player p,String id) {
-        String path="npcs."+id, world=getConfig().getString(path+".destination");
-        if(world==null) world="не выбран";
-        Material icon=Material.matchMaterial(getConfig().getString(path+".icon","EMERALD_BLOCK"));
-        if(icon==null || !icon.isItem()) icon=Material.EMERALD_BLOCK;
-        Inventory inv=Bukkit.createInventory(null,27,"§8Портал: "+getConfig().getString(path+".name",id));
-        inv.setItem(13,named(icon,"§bЗайти на §f"+world,List.of("§7Нажми, чтобы переместиться.")));
+        String path = "npcs." + id;
+        int size = getConfig().getInt(path + ".menu-size", 27);
+        if (size != 27 && size != 54) size = 27;
+        String npcName = getConfig().getString(path + ".name", id);
+        Inventory inv = Bukkit.createInventory(null, size, "§8NPCMENU:" + id);
+        ConfigurationSection buttons = getConfig().getConfigurationSection(path + ".buttons");
+        int count = 0;
+        if (buttons != null) {
+            for (String buttonId : buttons.getKeys(false)) {
+                String bp = path + ".buttons." + buttonId;
+                int slot = getConfig().getInt(bp + ".slot", -1);
+                Material material = Material.matchMaterial(getConfig().getString(bp + ".material", "STONE"));
+                if (slot < 0 || slot >= size || material == null || !material.isItem()) continue;
+                ItemStack item = named(material, getConfig().getString(bp + ".name", buttonId),
+                        List.of("§7Нажми, чтобы выполнить действие."));
+                ItemMeta meta = item.getItemMeta();
+                meta.getPersistentDataContainer().set(buttonKey, PersistentDataType.STRING, buttonId);
+                item.setItemMeta(meta);
+                inv.setItem(slot, item);
+                count++;
+            }
+        }
+        if (count == 0) {
+            Material icon = Material.matchMaterial(getConfig().getString(path + ".icon", "EMERALD_BLOCK"));
+            if (icon == null || !icon.isItem()) icon = Material.EMERALD_BLOCK;
+            String destination = getConfig().getString(path + ".destination", "не выбран");
+            inv.setItem(size / 2, named(icon, "§bЗайти на §f" + destination,
+                    List.of("§7NPC: §f" + npcName, "§eНажми, чтобы переместиться.")));
+        }
         p.openInventory(inv);
     }
 
     private void openNpcEditor(Player p,String name) {
-        String id=key(name); if(!getConfig().contains("npcs."+id)) { msg(p,"NPC не найден."); return; }
-        Inventory inv=Bukkit.createInventory(null,27,"§8Редактор NPC: "+name);
-        Material icon=Material.matchMaterial(getConfig().getString("npcs."+id+".icon","EMERALD_BLOCK"));
-        if(icon==null || !icon.isItem()) icon=Material.EMERALD_BLOCK;
-        inv.setItem(11,named(icon,"§bИконка портала",List.of("§7Возьми любой блок в руку,", "§7затем нажми сюда, чтобы сохранить его.")));
-        inv.setItem(15,named(Material.COMPASS,"§aВыбрать мир",List.of("§7Откроется список созданных миров.")));
+        String id = key(name);
+        if (!getConfig().contains("npcs." + id)) { msg(p, "NPC не найден."); return; }
+        Inventory inv = Bukkit.createInventory(null, 27, "§8Редактор NPC:" + id);
+        Material icon = Material.matchMaterial(getConfig().getString("npcs." + id + ".icon", "EMERALD_BLOCK"));
+        if (icon == null || !icon.isItem()) icon = Material.EMERALD_BLOCK;
+        inv.setItem(10, named(icon, "§bИконка NPC", List.of("§7Возьми предмет или блок в руку,", "§7нажми сюда для сохранения.")));
+        int size = getConfig().getInt("npcs." + id + ".menu-size", 27);
+        inv.setItem(12, named(Material.CHEST, "§dРазмер меню: " + (size == 54 ? "§aБольшое" : "§eМаленькое"),
+                List.of("§7Нажми и напиши в чат:", "§fбольшое §7или §fмаленькое")));
+        inv.setItem(14, named(Material.LIME_DYE, "§aСоздать кнопку", List.of("§7Иконка берётся из твоей руки.", "§7Дальше укажешь название, команду и слот.")));
+        inv.setItem(16, named(Material.COMPARATOR, "§eУправление кнопками", List.of("§7Перемещение и удаление кнопок.")));
+        inv.setItem(22, named(Material.ENDER_EYE, "§bПредпросмотр меню", List.of("§7Открыть меню так, как его увидят игроки.")));
         p.openInventory(inv);
     }
 
-    private void openWorldPicker(Player p,String id) {
-        Inventory inv=Bukkit.createInventory(null,54,"§8Мир для NPC:"+id);
-        int slot=0;
-        for(World w:Bukkit.getWorlds()) {
-            if(slot>=54) break;
-            inv.setItem(slot++,named(Material.GRASS_BLOCK,"§b"+w.getName(),List.of("§7Нажми, чтобы назначить мир.")));
+    private void openButtonManager(Player p, String npcId) {
+        int size = getConfig().getInt("npcs." + npcId + ".menu-size", 27);
+        Inventory inv = Bukkit.createInventory(null, 54, "§8Кнопки NPC:" + npcId);
+        ConfigurationSection sec = getConfig().getConfigurationSection("npcs." + npcId + ".buttons");
+        int slot = 0;
+        if (sec != null) {
+            for (String buttonId : sec.getKeys(false)) {
+                if (slot >= 54) break;
+                String bp = "npcs." + npcId + ".buttons." + buttonId;
+                Material mat = Material.matchMaterial(getConfig().getString(bp + ".material", "STONE"));
+                if (mat == null || !mat.isItem()) mat = Material.STONE;
+                ItemStack item = named(mat, getConfig().getString(bp + ".name", buttonId),
+                        List.of("§7Слот: §f" + getConfig().getInt(bp + ".slot", 0),
+                                "§aЛКМ — переместить", "§cПКМ — удалить"));
+                ItemMeta meta = item.getItemMeta();
+                meta.getPersistentDataContainer().set(buttonKey, PersistentDataType.STRING, buttonId);
+                item.setItemMeta(meta);
+                inv.setItem(slot++, item);
+            }
         }
+        if (slot == 0) inv.setItem(22, named(Material.BARRIER, "§cКнопок пока нет", List.of("§7Создай кнопку в редакторе NPC.")));
         p.openInventory(inv);
+    }
+
+    private void beginAddButton(Player p, String npcId) {
+        ItemStack hand = p.getInventory().getItemInMainHand();
+        if (hand == null || hand.getType() == Material.AIR || !hand.getType().isItem()) {
+            msg(p, "Возьми предмет для иконки в главную руку.");
+            return;
+        }
+        ChatPrompt prompt = new ChatPrompt("add_name", npcId);
+        prompt.icon = hand.getType();
+        chatPrompts.put(p.getUniqueId(), prompt);
+        p.closeInventory();
+        msg(p, "Напиши в чат название новой кнопки. Для отмены напиши отмена.");
+    }
+
+    @EventHandler public void onPromptChat(AsyncPlayerChatEvent e) {
+        ChatPrompt prompt = chatPrompts.get(e.getPlayer().getUniqueId());
+        if (prompt == null) return;
+        e.setCancelled(true);
+        String answer = e.getMessage().trim();
+        Bukkit.getScheduler().runTask(this, () -> handlePrompt(e.getPlayer(), prompt, answer));
+    }
+
+    private void handlePrompt(Player p, ChatPrompt prompt, String answer) {
+        if (chatPrompts.get(p.getUniqueId()) != prompt) return;
+        if (answer.equalsIgnoreCase("отмена") || answer.equalsIgnoreCase("cancel")) {
+            chatPrompts.remove(p.getUniqueId());
+            msg(p, "Настройка отменена.");
+            openNpcEditor(p, getConfig().getString("npcs." + prompt.npcId + ".name", prompt.npcId));
+            return;
+        }
+        String base = "npcs." + prompt.npcId;
+        if (prompt.step.equals("menu_size")) {
+            if (answer.equalsIgnoreCase("большое") || answer.equalsIgnoreCase("large")) {
+                getConfig().set(base + ".menu-size", 54);
+            } else if (answer.equalsIgnoreCase("маленькое") || answer.equalsIgnoreCase("маленький") || answer.equalsIgnoreCase("small")) {
+                getConfig().set(base + ".menu-size", 27);
+            } else {
+                msg(p, "Напиши «большое» или «маленькое».");
+                return;
+            }
+            saveConfig(); chatPrompts.remove(p.getUniqueId());
+            msg(p, "Размер меню сохранён.");
+            openNpcEditor(p, getConfig().getString(base + ".name", prompt.npcId));
+            return;
+        }
+        if (prompt.step.equals("add_name")) {
+            if (answer.isBlank() || answer.length() > 32) { msg(p, "Название должно быть от 1 до 32 символов."); return; }
+            prompt.name = answer;
+            prompt.step = "add_command";
+            msg(p, "Теперь напиши команду без / (например: warp spawn). Для отмены — отмена.");
+            return;
+        }
+        if (prompt.step.equals("add_command")) {
+            if (answer.isBlank() || answer.length() > 160) { msg(p, "Команда должна быть от 1 до 160 символов."); return; }
+            prompt.command = answer.startsWith("/") ? answer.substring(1) : answer;
+            prompt.step = "add_slot";
+            int size = getConfig().getInt(base + ".menu-size", 27);
+            msg(p, "Напиши номер слота от 0 до " + (size - 1) + ".");
+            return;
+        }
+        if (prompt.step.equals("add_slot") || prompt.step.equals("move_slot")) {
+            int size = getConfig().getInt(base + ".menu-size", 27);
+            int slot;
+            try { slot = Integer.parseInt(answer); }
+            catch (NumberFormatException ex) { msg(p, "Нужно написать номер слота числом."); return; }
+            if (slot < 0 || slot >= size) { msg(p, "Для этого меню допустимы слоты от 0 до " + (size - 1) + "."); return; }
+            if (prompt.step.equals("add_slot")) {
+                String buttonId = key(prompt.name).replace(' ', '_').replaceAll("[^a-z0-9_]", "");
+                if (buttonId.isBlank()) buttonId = "button";
+                String root = base + ".buttons." + buttonId;
+                int suffix = 2;
+                while (getConfig().contains(root)) root = base + ".buttons." + buttonId + "_" + suffix++;
+                getConfig().set(root + ".name", prompt.name);
+                getConfig().set(root + ".command", prompt.command);
+                getConfig().set(root + ".material", prompt.icon.name());
+                getConfig().set(root + ".slot", slot);
+                msg(p, "Кнопка «" + prompt.name + "» создана.");
+            } else {
+                getConfig().set(base + ".buttons." + prompt.buttonId + ".slot", slot);
+                msg(p, "Положение кнопки изменено на слот " + slot + ".");
+            }
+            saveConfig(); chatPrompts.remove(p.getUniqueId());
+            openNpcEditor(p, getConfig().getString(base + ".name", prompt.npcId));
+        }
     }
 
     @EventHandler public void onMenuClick(InventoryClickEvent e) {
-        if(!(e.getWhoClicked() instanceof Player p)) return;
-        String title=e.getView().getTitle();
-        if(title.equals("§8Телепорт-стёкла")) { e.setCancelled(true); return; }
-        if(title.startsWith("§8Редактор NPC:")) {
-            e.setCancelled(true); String name=title.substring("§8Редактор NPC:".length()); String id=key(name);
-            if(e.getRawSlot()==11) {
-                ItemStack hand=p.getInventory().getItemInMainHand();
-                if(hand.getType().isBlock() && hand.getType()!=Material.AIR) { getConfig().set("npcs."+id+".icon",hand.getType().name()); saveConfig(); msg(p,"Иконка сохранена: "+hand.getType()); openNpcEditor(p,name); }
-                else msg(p,"Возьми нужный блок в главную руку и нажми на иконку.");
-            } else if(e.getRawSlot()==15) openWorldPicker(p,id);
+        if (!(e.getWhoClicked() instanceof Player p)) return;
+        String title = e.getView().getTitle();
+
+        if (title.equals("§8Телепорт-стёкла")) { e.setCancelled(true); return; }
+
+        if (title.startsWith("§8Редактор NPC:")) {
+            e.setCancelled(true);
+            String id = title.substring("§8Редактор NPC:".length());
+            if (e.getRawSlot() == 10) {
+                ItemStack hand = p.getInventory().getItemInMainHand();
+                if (hand != null && hand.getType() != Material.AIR && hand.getType().isItem()) {
+                    getConfig().set("npcs." + id + ".icon", hand.getType().name());
+                    saveConfig(); msg(p, "Иконка NPC сохранена: " + hand.getType());
+                    openNpcEditor(p, getConfig().getString("npcs." + id + ".name", id));
+                } else msg(p, "Возьми предмет или блок в главную руку.");
+            } else if (e.getRawSlot() == 12) {
+                ChatPrompt prompt = new ChatPrompt("menu_size", id);
+                chatPrompts.put(p.getUniqueId(), prompt);
+                p.closeInventory();
+                msg(p, "Напиши «большое» или «маленькое» в чат. Для отмены — отмена.");
+            } else if (e.getRawSlot() == 14) {
+                beginAddButton(p, id);
+            } else if (e.getRawSlot() == 16) {
+                Bukkit.getScheduler().runTask(this, () -> openButtonManager(p, id));
+            } else if (e.getRawSlot() == 22) {
+                Bukkit.getScheduler().runTask(this, () -> openNpcMenu(p, id));
+            }
             return;
         }
-        if(title.startsWith("§8Мир для NPC:")) {
-            e.setCancelled(true); if(e.getCurrentItem()==null || !e.getCurrentItem().hasItemMeta()) return;
-            String id=title.substring("§8Мир для NPC:".length());
-            String world=ChatColor.stripColor(e.getCurrentItem().getItemMeta().getDisplayName());
-            if(Bukkit.getWorld(world)!=null) { getConfig().set("npcs."+id+".destination",world); saveConfig(); msg(p,"Мир §b"+world+" §fназначен для NPC."); p.closeInventory(); }
+
+        if (title.startsWith("§8Кнопки NPC:")) {
+            e.setCancelled(true);
+            String id = title.substring("§8Кнопки NPC:".length());
+            ItemStack current = e.getCurrentItem();
+            if (current == null || !current.hasItemMeta()) return;
+            String buttonId = current.getItemMeta().getPersistentDataContainer().get(buttonKey, PersistentDataType.STRING);
+            if (buttonId == null) return;
+            if (e.isRightClick()) {
+                getConfig().set("npcs." + id + ".buttons." + buttonId, null);
+                saveConfig(); msg(p, "Кнопка удалена.");
+                Bukkit.getScheduler().runTask(this, () -> openButtonManager(p, id));
+            } else if (e.isLeftClick()) {
+                ChatPrompt prompt = new ChatPrompt("move_slot", id);
+                prompt.buttonId = buttonId;
+                chatPrompts.put(p.getUniqueId(), prompt);
+                p.closeInventory();
+                msg(p, "Напиши новый номер слота от 0 до " + (getConfig().getInt("npcs." + id + ".menu-size", 27) - 1) + ".");
+            }
             return;
         }
-        if(title.startsWith("§8Портал:")) {
-            e.setCancelled(true); if(e.getRawSlot()!=13) return;
-            String name=title.substring("§8Портал:".length()); String id=key(name);
-            String dest=getConfig().getString("npcs."+id+".destination");
-            if(dest!=null) teleport(p,dest); else msg(p,"Администратор ещё не выбрал мир для этого NPC.");
+
+        if (title.startsWith("§8NPCMENU:")) {
+            e.setCancelled(true);
+            String id = title.substring("§8NPCMENU:".length());
+            ItemStack current = e.getCurrentItem();
+            if (current == null || !current.hasItemMeta()) return;
+            String buttonId = current.getItemMeta().getPersistentDataContainer().get(buttonKey, PersistentDataType.STRING);
+            if (buttonId != null) {
+                String command = getConfig().getString("npcs." + id + ".buttons." + buttonId + ".command", "");
+                if (!command.isBlank()) {
+                    String rendered = command.replace("%player%", p.getName());
+                    if (rendered.toLowerCase(Locale.ROOT).startsWith("player:")) {
+                        p.performCommand(rendered.substring(7).trim());
+                    } else {
+                        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), rendered);
+                    }
+                }
+            } else if (e.getRawSlot() == getConfig().getInt("npcs." + id + ".menu-size", 27) / 2) {
+                String dest = getConfig().getString("npcs." + id + ".destination");
+                if (dest != null) teleport(p, dest);
+                else msg(p, "Администратор ещё не выбрал мир для этого NPC.");
+            }
+            return;
         }
+
+        if (title.startsWith("§8Мир для NPC:")) {
+            e.setCancelled(true);
+            if (e.getCurrentItem() == null || !e.getCurrentItem().hasItemMeta()) return;
+            String id = title.substring("§8Мир для NPC:".length());
+            String world = ChatColor.stripColor(e.getCurrentItem().getItemMeta().getDisplayName());
+            if (Bukkit.getWorld(world) != null) {
+                getConfig().set("npcs." + id + ".destination", world);
+                saveConfig(); msg(p, "Мир §b" + world + " §fназначен для NPC.");
+                p.closeInventory();
+            }
+        }
+    }
+
+    @EventHandler public void onMenuDrag(InventoryDragEvent e) {
+        String title = e.getView().getTitle();
+        if (title.startsWith("§8Редактор NPC:") || title.startsWith("§8Кнопки NPC:")
+                || title.startsWith("§8NPCMENU:") || title.startsWith("§8Мир для NPC:")
+                || title.equals("§8Телепорт-стёкла")) e.setCancelled(true);
     }
 
     @Override public List<String> onTabComplete(CommandSender s,Command c,String a,String[] args) {
