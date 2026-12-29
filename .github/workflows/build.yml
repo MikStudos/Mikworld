@@ -19,5 +19,5 @@ jobs:
       - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
-          name: McelentWorlds-1.0.0
-          path: target/McelentWorlds-1.0.0.jar
+          name: McelentWorlds-1.1.0
+          path: target/McelentWorlds-1.1.0.jar
